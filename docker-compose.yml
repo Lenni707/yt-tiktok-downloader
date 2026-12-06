@@ -12,6 +12,9 @@ services:
       - RATE_LIMIT_INFO_PER_MIN=${RATE_LIMIT_INFO_PER_MIN:-20}
       - RATE_LIMIT_DOWNLOAD_PER_MIN=${RATE_LIMIT_DOWNLOAD_PER_MIN:-5}
       - MAX_CONCURRENT_DOWNLOADS=${MAX_CONCURRENT_DOWNLOADS:-2}
+      - YTDLP_COOKIES_FILE=/config/cookies.txt
+    volumes:
+      - ./cookies:/config:ro
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=1g

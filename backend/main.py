@@ -23,6 +23,7 @@ from backend.downloader import (
     UnsupportedURLError,
     download_media,
     fetch_media_info,
+    get_cookies_source_path,
     get_max_duration_seconds,
     get_max_file_size_mb,
 )
@@ -117,6 +118,7 @@ async def health() -> dict[str, object]:
         "yt_dlp_version": yt_dlp.version.__version__,
         "max_file_size_mb": get_max_file_size_mb(),
         "max_duration_seconds": get_max_duration_seconds(),
+        "cookies_configured": get_cookies_source_path() is not None,
     }
 
 

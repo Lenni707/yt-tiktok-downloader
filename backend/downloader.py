@@ -46,6 +46,35 @@ def get_max_duration_seconds() -> int:
     return max(10, int(os.getenv("MAX_DURATION_SECONDS", "3600")))
 
 
+def get_cookies_source_path() -> Path | None:
+    raw = os.getenv("YTDLP_COOKIES_FILE", "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    return path if path.is_file() and path.stat().st_size > 0 else None
+
+
+def _prepare_temp_cookies() -> Path | None:
+    """Copy read-only cookies.txt to a per-request temp file so yt-dlp works on read-only mounts."""
+    src = get_cookies_source_path()
+    if not src:
+        return None
+    fd, tmp_name = tempfile.mkstemp(prefix="yt_cookies_", suffix=".txt")
+    os.close(fd)
+    dst = Path(tmp_name)
+    shutil.copyfile(src, dst)
+    return dst
+
+
+def _apply_common_ydl_opts(opts: dict[str, Any], cookie_path: Path | None) -> dict[str, Any]:
+    if cookie_path:
+        opts["cookiefile"] = str(cookie_path)
+    proxy = os.getenv("YTDLP_PROXY", "").strip()
+    if proxy:
+        opts["proxy"] = proxy
+    return opts
+
+
 class UnsupportedURLError(ValueError):
     """Raised when the provided URL is invalid or not YouTube/TikTok."""
 
@@ -205,17 +234,25 @@ def _validate_media_limits(info: dict[str, Any]) -> None:
 def fetch_media_info(raw_url: str) -> dict[str, Any]:
     """Fetch metadata and available qualities without downloading the media."""
     platform, url = detect_platform(raw_url)
+    cookie_path = _prepare_temp_cookies()
 
-    ydl_opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "skip_download": True,
-        "socket_timeout": 20,
-    }
+    ydl_opts: dict[str, Any] = _apply_common_ydl_opts(
+        {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "skip_download": True,
+            "socket_timeout": 20,
+        },
+        cookie_path,
+    )
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    finally:
+        if cookie_path:
+            cookie_path.unlink(missing_ok=True)
 
     if not info:
         raise RuntimeError("Could not extract media information.")
@@ -283,112 +320,123 @@ def download_media(
 
     max_bytes = get_max_file_size_bytes()
     max_mb = get_max_file_size_mb()
-
-    # Pre-flight metadata check (rejects livestreams & overly long videos before downloading)
-    preflight_opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "skip_download": True,
-        "socket_timeout": 20,
-    }
-    with yt_dlp.YoutubeDL(preflight_opts) as ydl:
-        pre_info = ydl.extract_info(url, download=False)
-    if pre_info:
-        if "entries" in pre_info and pre_info["entries"]:
-            pre_info = next((e for e in pre_info["entries"] if e), pre_info)
-        _validate_media_limits(pre_info)
-
-    temp_dir = Path(tempfile.mkdtemp(prefix="yt_tiktok_dl_"))
-    output_template = str(temp_dir / "%(title).120B.%(ext)s")
-
-    def _size_guard_hook(status: dict[str, Any]) -> None:
-        total = status.get("total_bytes") or status.get("total_bytes_estimate") or 0
-        downloaded = status.get("downloaded_bytes") or 0
-        if total > max_bytes or downloaded > max_bytes:
-            raise FileTooLargeError(
-                f"File exceeds the {max_mb} MB size limit. Try selecting a lower quality or Audio Only."
-            )
-
-    ydl_opts: dict[str, Any] = {
-        "outtmpl": output_template,
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "restrictfilenames": False,
-        "socket_timeout": 30,
-        "max_filesize": max_bytes,
-        "progress_hooks": [_size_guard_hook],
-    }
-
-    if mode == "audio":
-        ydl_opts["format"] = "bestaudio/best"
-        ydl_opts["postprocessors"] = [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": audio_format,
-                "preferredquality": audio_quality,
-            }
-        ]
-    else:
-        if quality == "best" or not quality.isdigit():
-            fmt = (
-                f"bestvideo[ext=mp4][filesize<={max_bytes}]+bestaudio[ext=m4a]/"
-                f"bestvideo[filesize<={max_bytes}]+bestaudio/"
-                f"best[ext=mp4][filesize<={max_bytes}]/best[filesize<={max_bytes}]/"
-                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
-            )
-        else:
-            h = int(quality)
-            fmt = (
-                f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
-                f"bestvideo[height<={h}]+bestaudio/"
-                f"best[height<={h}][ext=mp4]/best[height<={h}]/best"
-            )
-        ydl_opts["format"] = fmt
-        ydl_opts["merge_output_format"] = "mp4"
+    cookie_path = _prepare_temp_cookies()
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-
-        files = [p for p in temp_dir.iterdir() if p.is_file()]
-        if not files:
-            raise FileTooLargeError(
-                f"No downloadable stream fits within the {max_mb} MB limit. Try a lower quality."
-            )
-
-        output_file = max(files, key=lambda p: p.stat().st_size)
-        final_size = output_file.stat().st_size
-
-        if final_size > max_bytes:
-            raise FileTooLargeError(
-                f"Downloaded file ({final_size / (1024 * 1024):.1f} MB) exceeds the {max_mb} MB limit. Try a lower quality."
-            )
-
-        title = (info or {}).get("title") or output_file.stem
-        ext = output_file.suffix.lstrip(".").lower() or (
-            audio_format if mode == "audio" else "mp4"
+        # Pre-flight metadata check (rejects livestreams & overly long videos before downloading)
+        preflight_opts: dict[str, Any] = _apply_common_ydl_opts(
+            {
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "skip_download": True,
+                "socket_timeout": 20,
+            },
+            cookie_path,
         )
-        safe_filename = f"{_sanitize_filename(title)}.{ext}"
+        with yt_dlp.YoutubeDL(preflight_opts) as ydl:
+            pre_info = ydl.extract_info(url, download=False)
+        if pre_info:
+            if "entries" in pre_info and pre_info["entries"]:
+                pre_info = next((e for e in pre_info["entries"] if e), pre_info)
+            _validate_media_limits(pre_info)
 
-        media_types = {
-            "mp4": "video/mp4",
-            "webm": "video/webm",
-            "mkv": "video/x-matroska",
-            "mp3": "audio/mpeg",
-            "m4a": "audio/mp4",
-            "wav": "audio/wav",
-            "opus": "audio/opus",
-        }
+        temp_dir = Path(tempfile.mkdtemp(prefix="yt_tiktok_dl_"))
+        output_template = str(temp_dir / "%(title).120B.%(ext)s")
 
-        return DownloadResult(
-            file_path=output_file,
-            temp_dir=temp_dir,
-            filename=safe_filename,
-            media_type=media_types.get(ext, "application/octet-stream"),
-            file_size_bytes=final_size,
+        def _size_guard_hook(status: dict[str, Any]) -> None:
+            total = status.get("total_bytes") or status.get("total_bytes_estimate") or 0
+            downloaded = status.get("downloaded_bytes") or 0
+            if total > max_bytes or downloaded > max_bytes:
+                raise FileTooLargeError(
+                    f"File exceeds the {max_mb} MB size limit. Try selecting a lower quality or Audio Only."
+                )
+
+        ydl_opts: dict[str, Any] = _apply_common_ydl_opts(
+            {
+                "outtmpl": output_template,
+                "noplaylist": True,
+                "quiet": True,
+                "no_warnings": True,
+                "restrictfilenames": False,
+                "socket_timeout": 30,
+                "max_filesize": max_bytes,
+                "progress_hooks": [_size_guard_hook],
+            },
+            cookie_path,
         )
-    except Exception:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        raise
+
+        if mode == "audio":
+            ydl_opts["format"] = "bestaudio/best"
+            ydl_opts["postprocessors"] = [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": audio_format,
+                    "preferredquality": audio_quality,
+                }
+            ]
+        else:
+            if quality == "best" or not quality.isdigit():
+                fmt = (
+                    f"bestvideo[ext=mp4][filesize<={max_bytes}]+bestaudio[ext=m4a]/"
+                    f"bestvideo[filesize<={max_bytes}]+bestaudio/"
+                    f"best[ext=mp4][filesize<={max_bytes}]/best[filesize<={max_bytes}]/"
+                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+                )
+            else:
+                h = int(quality)
+                fmt = (
+                    f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+                    f"bestvideo[height<={h}]+bestaudio/"
+                    f"best[height<={h}][ext=mp4]/best[height<={h}]/best"
+                )
+            ydl_opts["format"] = fmt
+            ydl_opts["merge_output_format"] = "mp4"
+
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+
+            files = [p for p in temp_dir.iterdir() if p.is_file()]
+            if not files:
+                raise FileTooLargeError(
+                    f"No downloadable stream fits within the {max_mb} MB limit. Try a lower quality."
+                )
+
+            output_file = max(files, key=lambda p: p.stat().st_size)
+            final_size = output_file.stat().st_size
+
+            if final_size > max_bytes:
+                raise FileTooLargeError(
+                    f"Downloaded file ({final_size / (1024 * 1024):.1f} MB) exceeds the {max_mb} MB limit. Try a lower quality."
+                )
+
+            title = (info or {}).get("title") or output_file.stem
+            ext = output_file.suffix.lstrip(".").lower() or (
+                audio_format if mode == "audio" else "mp4"
+            )
+            safe_filename = f"{_sanitize_filename(title)}.{ext}"
+
+            media_types = {
+                "mp4": "video/mp4",
+                "webm": "video/webm",
+                "mkv": "video/x-matroska",
+                "mp3": "audio/mpeg",
+                "m4a": "audio/mp4",
+                "wav": "audio/wav",
+                "opus": "audio/opus",
+            }
+
+            return DownloadResult(
+                file_path=output_file,
+                temp_dir=temp_dir,
+                filename=safe_filename,
+                media_type=media_types.get(ext, "application/octet-stream"),
+                file_size_bytes=final_size,
+            )
+        except Exception:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+    finally:
+        if cookie_path:
+            cookie_path.unlink(missing_ok=True)

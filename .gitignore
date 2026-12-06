@@ -10,3 +10,6 @@ venv/
 *.wav
 *.opus
 *.webm
+cookies/*.txt
+cookies.txt
+
