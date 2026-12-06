@@ -16,9 +16,6 @@
     "vt.tiktok.com",
   ]);
 
-  const STORAGE_KEY = "clipgrab_backend_url";
-
-  // DOM elements
   const urlInput = document.getElementById("urlInput");
   const pasteBtn = document.getElementById("pasteBtn");
   const clearBtn = document.getElementById("clearBtn");
@@ -41,78 +38,26 @@
 
   const downloadBtn = document.getElementById("downloadBtn");
   const downloadBtnText = document.getElementById("downloadBtnText");
-
-  const backendStatusBtn = document.getElementById("backendStatusBtn");
-  const backendStatusText = document.getElementById("backendStatusText");
-  const backendPanel = document.getElementById("backendPanel");
-  const backendUrlInput = document.getElementById("backendUrlInput");
-  const saveBackendBtn = document.getElementById("saveBackendBtn");
-  const closeBackendPanel = document.getElementById("closeBackendPanel");
   const limitHint = document.getElementById("limitHint");
 
-  // State
   let currentMode = "video";
   let currentPlatform = null;
-  let backendConnected = false;
   let isDownloading = false;
   let debounceTimer = null;
   let activeInfoAbort = null;
   let lastFetchedUrl = "";
 
-  function isStaticHosting() {
-    return (
-      window.location.hostname.endsWith("github.io") ||
-      window.location.protocol === "file:"
-    );
-  }
-
-  const DEFAULT_REMOTE_BACKEND = "https://clipgrab.158.180.37.39.sslip.io";
-
-  function getApiBase() {
-    const saved = (localStorage.getItem(STORAGE_KEY) || "").trim().replace(/\/+$/, "");
-    if (saved) return saved;
-    if (isStaticHosting()) return DEFAULT_REMOTE_BACKEND;
-    return ""; // Same-origin when served by Docker/FastAPI
-  }
-
-  function setStatus(state, text) {
-    backendStatusBtn.classList.remove("status-checking", "status-ok", "status-err");
-    backendStatusBtn.classList.add(`status-${state}`);
-    backendStatusText.textContent = text;
-  }
-
-  async function checkBackendHealth(openPanelOnFail = false) {
-    const base = getApiBase();
-    backendUrlInput.value = base || window.location.origin;
-    setStatus("checking", "Checking backend...");
-
+  async function loadLimits() {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(`${base}/api/health`, { signal: controller.signal });
-      clearTimeout(timeout);
-
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetch("/api/health");
+      if (!res.ok) return;
       const data = await res.json();
-      if (data.status !== "ok") throw new Error("Unexpected health response");
-
-      backendConnected = true;
       if (data.max_file_size_mb && limitHint) {
         const mins = data.max_duration_seconds ? Math.round(data.max_duration_seconds / 60) : 60;
-        limitHint.textContent = `Limits: ${data.max_file_size_mb} MB max • ${mins} min max`;
+        limitHint.textContent = `${data.max_file_size_mb} MB max · ${mins} min max`;
       }
-      setStatus("ok", "Backend Connected");
-      backendPanel.classList.add("hidden");
-      updateDownloadButtonState();
-      return true;
     } catch {
-      backendConnected = false;
-      setStatus("err", "Backend Offline");
-      if (openPanelOnFail) {
-        backendPanel.classList.remove("hidden");
-      }
-      updateDownloadButtonState();
-      return false;
+      // Ignore transient health check failure
     }
   }
 
@@ -133,36 +78,36 @@
   }
 
   function updatePlatformBadge(detected) {
-    platformBadge.className = "platform-badge";
+    platformBadge.className = "tag";
     if (!detected) {
-      platformBadge.classList.add("badge-idle");
-      platformBadge.textContent = "Auto-detect";
+      platformBadge.classList.add("tag-idle");
+      platformBadge.textContent = "YouTube / TikTok";
       currentPlatform = null;
       return;
     }
 
     if (detected.platform === "youtube") {
-      platformBadge.classList.add("badge-youtube");
-      platformBadge.textContent = "YouTube Detected";
+      platformBadge.classList.add("tag-youtube");
+      platformBadge.textContent = "YouTube";
       currentPlatform = "youtube";
     } else if (detected.platform === "tiktok") {
-      platformBadge.classList.add("badge-tiktok");
-      platformBadge.textContent = "TikTok Detected";
+      platformBadge.classList.add("tag-tiktok");
+      platformBadge.textContent = "TikTok";
       currentPlatform = "tiktok";
     } else {
-      platformBadge.classList.add("badge-invalid");
-      platformBadge.textContent = "Unsupported URL";
+      platformBadge.classList.add("tag-invalid");
+      platformBadge.textContent = "Unsupported";
       currentPlatform = null;
     }
   }
 
   function showMessage(text, type = "error") {
     messageBox.textContent = text;
-    messageBox.className = `message-box message-${type}`;
+    messageBox.className = `notice notice-${type}`;
   }
 
   function hideMessage() {
-    messageBox.className = "message-box hidden";
+    messageBox.className = "notice hidden";
     messageBox.textContent = "";
   }
 
@@ -192,7 +137,7 @@
       opt.value = q.value;
       let text = q.filesize_label ? `${q.label} (${q.filesize_label})` : q.label;
       if (q.exceeds_limit) {
-        text += " — exceeds limit";
+        text += " — over limit";
         opt.disabled = true;
       }
       opt.textContent = text;
@@ -201,15 +146,6 @@
   }
 
   async function fetchVideoInfo(url) {
-    if (!backendConnected) {
-      showMessage(
-        "Backend is offline. Start the Docker container (docker compose up --build) and connect above.",
-        "error"
-      );
-      backendPanel.classList.remove("hidden");
-      return;
-    }
-
     if (url === lastFetchedUrl) return;
     if (activeInfoAbort) activeInfoAbort.abort();
     activeInfoAbort = new AbortController();
@@ -218,7 +154,7 @@
     infoLoading.classList.remove("hidden");
 
     try {
-      const res = await fetch(`${getApiBase()}/api/info`, {
+      const res = await fetch("/api/info", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
@@ -227,15 +163,16 @@
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || `Failed to inspect URL (HTTP ${res.status})`);
+        throw new Error(data.detail || `Could not inspect URL (HTTP ${res.status})`);
       }
 
       lastFetchedUrl = url;
-      previewTitle.textContent = data.title || "Untitled Media";
-      previewUploader.textContent = data.uploader ? `by ${data.uploader}` : "";
+      previewTitle.textContent = data.title || "Untitled";
+      previewUploader.textContent = data.uploader || "";
       if (data.thumbnail) {
         previewThumb.src = data.thumbnail;
       }
+
       const dur = formatDuration(data.duration);
       if (dur) {
         previewDuration.textContent = dur;
@@ -261,14 +198,15 @@
 
   function updateDownloadButtonState() {
     const hasValidUrl = currentPlatform === "youtube" || currentPlatform === "tiktok";
-    downloadBtn.disabled = !hasValidUrl || !backendConnected || isDownloading;
+    downloadBtn.disabled = !hasValidUrl || isDownloading;
 
     if (isDownloading) {
       downloadBtnText.textContent =
-        currentMode === "audio" ? "Extracting Sound..." : "Downloading & Merging...";
+        currentMode === "audio" ? "Extracting audio..." : "Downloading...";
+    } else if (currentMode === "audio") {
+      downloadBtnText.textContent = `Extract ${audioFormatSelect.value.toUpperCase()}`;
     } else {
-      downloadBtnText.textContent =
-        currentMode === "audio" ? "Extract & Download Sound" : "Download Video";
+      downloadBtnText.textContent = "Download MP4";
     }
   }
 
@@ -301,7 +239,7 @@
   async function handleDownload() {
     const detected = detectPlatformClient(urlInput.value);
     if (!detected || (detected.platform !== "youtube" && detected.platform !== "tiktok")) {
-      showMessage("Please enter a valid YouTube or TikTok URL.", "error");
+      showMessage("Enter a valid YouTube or TikTok URL.", "error");
       return;
     }
 
@@ -318,7 +256,7 @@
     };
 
     try {
-      const res = await fetch(`${getApiBase()}/api/download`, {
+      const res = await fetch("/api/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -333,7 +271,7 @@
       const defaultExt = currentMode === "audio" ? audioFormatSelect.value : "mp4";
       const filename = parseFilenameFromHeader(
         res.headers.get("Content-Disposition"),
-        `clipgrab-download.${defaultExt}`
+        `download.${defaultExt}`
       );
 
       const blobUrl = URL.createObjectURL(blob);
@@ -345,7 +283,7 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
 
-      showMessage(`Saved "${filename}"`, "success");
+      showMessage(`Saved ${filename}`, "success");
     } catch (err) {
       showMessage(err.message || "Download failed.", "error");
     } finally {
@@ -370,13 +308,12 @@
       return;
     }
 
-    const delay = immediate ? 50 : 500;
+    const delay = immediate ? 50 : 450;
     debounceTimer = setTimeout(() => {
       fetchVideoInfo(detected.url);
     }, delay);
   }
 
-  // Event Listeners
   urlInput.addEventListener("input", () => handleUrlChange(false));
   urlInput.addEventListener("paste", () => setTimeout(() => handleUrlChange(true), 20));
 
@@ -388,7 +325,7 @@
         handleUrlChange(true);
       }
     } catch {
-      showMessage("Clipboard access denied — paste directly into the box with Ctrl/Cmd+V.", "error");
+      showMessage("Clipboard access denied — paste with Cmd/Ctrl+V.", "error");
     }
   });
 
@@ -400,29 +337,8 @@
 
   modeVideoBtn.addEventListener("click", () => setMode("video"));
   modeAudioBtn.addEventListener("click", () => setMode("audio"));
+  audioFormatSelect.addEventListener("change", updateDownloadButtonState);
   downloadBtn.addEventListener("click", handleDownload);
 
-  backendStatusBtn.addEventListener("click", () => {
-    backendPanel.classList.toggle("hidden");
-  });
-
-  closeBackendPanel.addEventListener("click", () => {
-    backendPanel.classList.add("hidden");
-  });
-
-  saveBackendBtn.addEventListener("click", async () => {
-    const val = backendUrlInput.value.trim().replace(/\/+$/, "");
-    if (val) {
-      localStorage.setItem(STORAGE_KEY, val);
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
-    const ok = await checkBackendHealth(true);
-    if (ok && urlInput.value.trim()) {
-      handleUrlChange(true);
-    }
-  });
-
-  // Initial check
-  checkBackendHealth(isStaticHosting());
+  loadLimits();
 })();

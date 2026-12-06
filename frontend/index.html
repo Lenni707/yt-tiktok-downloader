@@ -3,143 +3,80 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClipGrab — YouTube &amp; TikTok Downloader</title>
+  <title>ytdownload — YouTube &amp; TikTok</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <header class="header">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="7 10 12 15 17 10"/>
-            <line x1="12" y1="15" x2="12" y2="3"/>
-          </svg>
-        </div>
-        <div>
-          <h1>ClipGrab</h1>
-          <p class="subtitle">YouTube &amp; TikTok Video + Audio Downloader</p>
-        </div>
-      </div>
-
-      <button id="backendStatusBtn" class="status-pill status-checking" type="button" title="Configure backend connection">
-        <span class="status-dot"></span>
-        <span id="backendStatusText">Checking backend...</span>
-      </button>
+  <div class="page">
+    <header class="topbar">
+      <span class="wordmark">ytdownload</span>
+      <span id="limitHint" class="mono-meta">250 MB max &middot; 60 min max</span>
     </header>
 
-    <!-- Backend settings panel (auto-opens on GitHub Pages when backend is unreachable) -->
-    <section id="backendPanel" class="card backend-panel hidden" aria-label="Backend Configuration">
-      <div class="backend-panel-header">
-        <div>
-          <h2>Backend Connection</h2>
-          <p class="muted">
-            YouTube &amp; TikTok downloads cannot run purely in the browser (GitHub Pages is static-only and browsers block cross-origin media extraction &amp; FFmpeg muxing). Run the Docker container locally or on your server and connect below.
-          </p>
-        </div>
-        <button id="closeBackendPanel" class="icon-btn" type="button" aria-label="Close settings">&times;</button>
-      </div>
-
-      <div class="backend-form">
-        <label for="backendUrlInput" class="sr-only">Backend API URL</label>
-        <input
-          id="backendUrlInput"
-          type="url"
-          placeholder="https://clipgrab.158.180.37.39.sslip.io"
-          autocomplete="off"
-        />
-        <button id="saveBackendBtn" class="btn btn-secondary" type="button">Connect</button>
-      </div>
-
-      <div class="docker-hint">
-        <span>Quick start with Docker:</span>
-        <code>docker compose up --build</code>
-      </div>
-    </section>
-
-    <main class="card main-card">
-      <!-- URL Input + Auto-Detection -->
-      <div class="input-group">
-        <div class="label-row">
-          <label for="urlInput">Paste a YouTube or TikTok URL</label>
-          <span id="platformBadge" class="platform-badge badge-idle">Auto-detect</span>
+    <main class="panel">
+      <div class="field-block">
+        <div class="field-head">
+          <label for="urlInput">Link</label>
+          <span id="platformBadge" class="tag tag-idle">YouTube / TikTok</span>
         </div>
 
-        <div class="url-bar">
+        <div class="url-row">
           <input
             id="urlInput"
             type="url"
-            placeholder="https://www.youtube.com/watch?v=... or https://www.tiktok.com/@user/video/..."
+            placeholder="Paste a YouTube or TikTok URL..."
             autocomplete="off"
             spellcheck="false"
+            autofocus
           />
-          <button id="pasteBtn" class="btn btn-ghost" type="button" title="Paste from clipboard">Paste</button>
-          <button id="clearBtn" class="btn btn-ghost hidden" type="button" title="Clear URL">Clear</button>
+          <button id="pasteBtn" class="btn-inline" type="button">Paste</button>
+          <button id="clearBtn" class="btn-inline hidden" type="button">Clear</button>
         </div>
       </div>
 
-      <!-- Loading state for metadata fetch -->
-      <div id="infoLoading" class="info-loading hidden">
-        <span class="spinner"></span>
-        <span>Detecting media &amp; available qualities...</span>
+      <div id="infoLoading" class="status-line hidden">
+        <span class="dot-pulse" aria-hidden="true"></span>
+        <span>Checking link &amp; formats&hellip;</span>
       </div>
 
-      <!-- Error / status banner -->
-      <div id="messageBox" class="message-box hidden" role="alert"></div>
+      <div id="messageBox" class="notice hidden" role="alert"></div>
 
-      <!-- Video preview card -->
-      <section id="previewCard" class="preview-card hidden" aria-label="Media Preview">
-        <div class="thumb-wrap">
-          <img id="previewThumb" alt="Video thumbnail" />
-          <span id="previewDuration" class="duration-chip hidden"></span>
+      <section id="previewCard" class="preview hidden" aria-label="Selected media">
+        <div class="thumb-box">
+          <img id="previewThumb" alt="" />
+          <span id="previewDuration" class="duration hidden"></span>
         </div>
-        <div class="preview-meta">
-          <h2 id="previewTitle"></h2>
-          <p id="previewUploader" class="muted"></p>
+        <div class="preview-info">
+          <h1 id="previewTitle"></h1>
+          <p id="previewUploader"></p>
         </div>
       </section>
 
-      <!-- Mode Toggle (Video vs Extract Sound) -->
-      <div class="options-section">
-        <div class="mode-toggle" role="tablist" aria-label="Download mode">
+      <div class="divider"></div>
+
+      <div class="controls">
+        <div class="segmented" role="tablist" aria-label="Mode">
           <button
             id="modeVideoBtn"
-            class="mode-btn active"
+            class="seg-btn active"
             type="button"
             role="tab"
             aria-selected="true"
-            data-mode="video"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="2" y="4" width="20" height="16" rx="2"/>
-              <polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/>
-            </svg>
-            Video (MP4)
-          </button>
+          >Video</button>
           <button
             id="modeAudioBtn"
-            class="mode-btn"
+            class="seg-btn"
             type="button"
             role="tab"
             aria-selected="false"
-            data-mode="audio"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M9 18V5l12-2v13"/>
-              <circle cx="6" cy="18" r="3"/>
-              <circle cx="18" cy="16" r="3"/>
-            </svg>
-            Extract Sound Only
-          </button>
+          >Audio only</button>
         </div>
 
-        <!-- Video Quality Selector -->
-        <div id="videoOptions" class="option-grid">
-          <div class="field">
-            <label for="videoQualitySelect">Video Quality</label>
+        <div id="videoOptions" class="select-grid">
+          <div class="select-field">
+            <label for="videoQualitySelect">Quality</label>
             <select id="videoQualitySelect">
-              <option value="best">Best Available</option>
+              <option value="best">Best available</option>
               <option value="1080">1080p (Full HD)</option>
               <option value="720">720p (HD)</option>
               <option value="480">480p</option>
@@ -148,40 +85,35 @@
           </div>
         </div>
 
-        <!-- Audio Options Selector -->
-        <div id="audioOptions" class="option-grid two-col hidden">
-          <div class="field">
-            <label for="audioFormatSelect">Audio Format</label>
+        <div id="audioOptions" class="select-grid two-col hidden">
+          <div class="select-field">
+            <label for="audioFormatSelect">Format</label>
             <select id="audioFormatSelect">
               <option value="mp3">MP3</option>
-              <option value="m4a">M4A (AAC)</option>
+              <option value="m4a">M4A</option>
               <option value="opus">Opus</option>
-              <option value="wav">WAV (Lossless)</option>
+              <option value="wav">WAV</option>
             </select>
           </div>
-          <div class="field">
-            <label for="audioQualitySelect">Audio Quality</label>
+          <div class="select-field">
+            <label for="audioQualitySelect">Bitrate</label>
             <select id="audioQualitySelect">
-              <option value="320">320 kbps (High)</option>
-              <option value="192" selected>192 kbps (Standard)</option>
-              <option value="128">128 kbps (Compact)</option>
+              <option value="320">320 kbps</option>
+              <option value="192" selected>192 kbps</option>
+              <option value="128">128 kbps</option>
             </select>
           </div>
         </div>
-      </div>
 
-      <!-- Download CTA -->
-      <button id="downloadBtn" class="btn btn-primary" type="button" disabled>
-        <span id="downloadBtnText">Download Video</span>
-      </button>
+        <button id="downloadBtn" class="btn-submit" type="button" disabled>
+          <span id="downloadBtnText">Download MP4</span>
+        </button>
+      </div>
     </main>
 
-    <footer class="footer">
-      <span>Powered by <strong>yt-dlp</strong> &amp; <strong>FFmpeg</strong> in Docker</span>
-      <span class="sep">&bull;</span>
-      <span id="limitHint">Max file size: 250 MB</span>
-      <span class="sep">&bull;</span>
-      <span>For personal &amp; authorized use only</span>
+    <footer class="foot">
+      <span>yt-dlp + ffmpeg</span>
+      <span>personal use only</span>
     </footer>
   </div>
 
