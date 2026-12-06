@@ -1,0 +1,25 @@
+services:
+  clipgrab:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clipgrab
+    ports:
+      - "${HOST_PORT:-8000}:8000"
+    environment:
+      - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-250}
+      - MAX_DURATION_SECONDS=${MAX_DURATION_SECONDS:-3600}
+      - RATE_LIMIT_INFO_PER_MIN=${RATE_LIMIT_INFO_PER_MIN:-20}
+      - RATE_LIMIT_DOWNLOAD_PER_MIN=${RATE_LIMIT_DOWNLOAD_PER_MIN:-5}
+      - MAX_CONCURRENT_DOWNLOADS=${MAX_CONCURRENT_DOWNLOADS:-2}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=1g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1536m
+    cpus: "1.5"
+    pids_limit: 256
+    restart: unless-stopped
