@@ -66,10 +66,12 @@
     );
   }
 
+  const DEFAULT_REMOTE_BACKEND = "https://clipgrab.158.180.37.39.sslip.io";
+
   function getApiBase() {
     const saved = (localStorage.getItem(STORAGE_KEY) || "").trim().replace(/\/+$/, "");
     if (saved) return saved;
-    if (isStaticHosting()) return "http://localhost:8000";
+    if (isStaticHosting()) return DEFAULT_REMOTE_BACKEND;
     return ""; // Same-origin when served by Docker/FastAPI
   }
 
